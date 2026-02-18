@@ -1,0 +1,37 @@
+# Core Testing Framework
+pytest==7.4.3
+pytest-asyncio==0.21.1
+pytest-cov==4.1.0
+pytest-timeout==2.2.0
+pytest-xdist==3.5.0
+
+# API Testing
+requests==2.31.0
+httpx==0.25.2
+
+# Schema Validation
+jsonschema==4.20.0
+
+# Allure Reporting
+allure-pytest==2.13.2
+
+# HTML Report Generation
+pytest-html==4.1.1
+
+# Configuration Management
+python-dotenv==1.0.0
+PyYAML==6.0.1
+
+# Logging and Utilities
+colorlog==6.8.0
+
+# Code Quality and Type Checking
+black==23.12.1
+flake8==6.1.0
+isort==5.13.2
+
+# Performance Monitoring
+pytest-benchmark==4.0.0
+
+# Utilities
+faker==21.0.0

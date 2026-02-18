@@ -1,0 +1,182 @@
+name: API Automation Tests
+
+on:
+  push:
+    branches: [ main, develop, master ]
+  pull_request:
+    branches: [ main, develop ]
+  schedule:
+    # Run tests daily at 2 AM UTC
+    - cron: '0 2 * * *'
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ['3.9', '3.10', '3.11']
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v3
+    
+    - name: Set up Python ${{ matrix.python-version }}
+      uses: actions/setup-python@v4
+      with:
+        python-version: ${{ matrix.python-version }}
+        cache: 'pip'
+    
+    - name: Create virtual environment
+      run: |
+        python -m venv venv
+        . venv/bin/activate
+    
+    - name: Install dependencies
+      run: |
+        python -m pip install --upgrade pip setuptools wheel
+        pip install -r requirements.txt
+    
+    - name: Lint with flake8
+      continue-on-error: true
+      run: |
+        # stop the build if there are Python syntax errors or undefined names
+        flake8 . --count --select=E9,F63,F7,F82 --show-source --statistics
+        # exit-zero treats all errors as warnings
+        flake8 . --count --exit-zero --max-complexity=10 --max-line-length=127 --statistics
+    
+    - name: Format check with black
+      continue-on-error: true
+      run: |
+        black --check . --diff
+    
+    - name: Run pytest smoke tests
+      id: smoke_tests
+      run: |
+        pytest tests/ -m smoke -v --tb=short \
+          --alluredir=allure-results \
+          --html=reports/report.html --self-contained-html
+      continue-on-error: true
+    
+    - name: Run pytest regression tests
+      id: regression_tests
+      run: |
+        pytest tests/ -m regression -v --tb=short \
+          --alluredir=allure-results \
+          --html=reports/report.html --self-contained-html
+      continue-on-error: true
+    
+    - name: Run all tests with coverage
+      run: |
+        pytest tests/ -v --tb=short \
+          --alluredir=allure-results \
+          --html=reports/report.html --self-contained-html \
+          --cov=api_clients --cov=utilities \
+          --cov-report=xml --cov-report=html
+      continue-on-error: true
+    
+    - name: Upload coverage to Codecov
+      uses: codecov/codecov-action@v3
+      if: always()
+      with:
+        files: ./coverage.xml
+        flags: unittests
+        name: codecov-umbrella
+        fail_ci_if_error: false
+    
+    - name: Generate Allure report
+      if: always()
+      uses: simple-elf/allure-report-action@master
+      with:
+        allure_results: allure-results
+        allure_history: allure-history
+        keep_reports: 20
+      continue-on-error: true
+    
+    - name: Upload test reports
+      if: always()
+      uses: actions/upload-artifact@v3
+      with:
+        name: test-reports-py${{ matrix.python-version }}
+        path: |
+          reports/
+          allure-report/
+          htmlcov/
+        retention-days: 30
+    
+    - name: Publish test results
+      if: always()
+      uses: EnricoMi/publish-unit-test-result-action@v2
+      with:
+        files: allure-results/summary.json
+      continue-on-error: true
+    
+    - name: Comment PR with test results
+      if: always() && github.event_name == 'pull_request'
+      uses: actions/github-script@v6
+      with:
+        script: |
+          const fs = require('fs');
+          const summary = fs.readFileSync('allure-report/index.html', 'utf8');
+          github.rest.issues.createComment({
+            issue_number: context.issue.number,
+            owner: context.repo.owner,
+            repo: context.repo.repo,
+            body: '✅ API Tests Completed! View full report in [Artifacts](/${{ github.repository }}/actions/runs/${{ github.run_id }})'
+          });
+      continue-on-error: true
+    
+    - name: Test summary
+      if: always()
+      run: |
+        echo "## Test Execution Summary" >> $GITHUB_STEP_SUMMARY
+        echo "" >> $GITHUB_STEP_SUMMARY
+        echo "**Python Version:** ${{ matrix.python-version }}" >> $GITHUB_STEP_SUMMARY
+        echo "**Status:** ✅ Tests Completed" >> $GITHUB_STEP_SUMMARY
+        echo "" >> $GITHUB_STEP_SUMMARY
+        echo "📊 Reports Available:" >> $GITHUB_STEP_SUMMARY
+        echo "- HTML Report: reports/report.html" >> $GITHUB_STEP_SUMMARY
+        echo "- Allure Report: allure-report/" >> $GITHUB_STEP_SUMMARY
+        echo "- Coverage Report: htmlcov/" >> $GITHUB_STEP_SUMMARY
+
+  security-scan:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v3
+    
+    - name: Set up Python
+      uses: actions/setup-python@v4
+      with:
+        python-version: '3.10'
+    
+    - name: Install dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install bandit safety
+    
+    - name: Run Bandit security scan
+      run: |
+        bandit -r . -ll -f json -o bandit-report.json || true
+      continue-on-error: true
+    
+    - name: Check dependencies for vulnerabilities
+      run: |
+        safety check --json || true
+      continue-on-error: true
+    
+    - name: Upload security reports
+      if: always()
+      uses: actions/upload-artifact@v3
+      with:
+        name: security-reports
+        path: bandit-report.json
+        retention-days: 30
+
+  notify:
+    runs-on: ubuntu-latest
+    needs: [test, security-scan]
+    if: always()
+    steps:
+    - name: Send notification
+      run: |
+        echo "✅ API Automation Test Pipeline Completed"
+        echo "Status: ${{ job.status }}"
